@@ -1,0 +1,19 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Universal build and DMG
+        run: ./build.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Veneer-dmg
+          path: dist/*.dmg*
+          retention-days: 14

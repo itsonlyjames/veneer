@@ -1,0 +1,12 @@
+# Build output (./build.sh)
+build/
+dist/
+
+# macOS
+.DS_Store
+*.iconset/
+
+# Editors
+.vscode/
+.idea/
+*.swp
