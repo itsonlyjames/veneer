@@ -25,7 +25,7 @@ struct Uniforms {
     var mouse: SIMD2<Float>
 }
 
-let W = 1440, H = 900
+let W = 2880, H = 1800   // a 1440-point Retina screen; backing scale 2
 let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 let bgraInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
@@ -233,7 +233,7 @@ struct RenderTest {
         }()
 
         let vfn = lib.makeFunction(name: "vtx")!
-        var tiles: [(CGImage, String)] = [(input, "input")]
+        var tiles: [SheetTile] = []
         var rows: [String] = []
 
         for look in allLooks {
@@ -306,10 +306,23 @@ struct RenderTest {
             for s in 0..<styleCount {
                 _ = render(style: s, time: 1.3, passes: 1)
                 let (img, mean, std) = image(from: out)
-                let label = look.styles.isEmpty ? look.name : "\(look.name) / \(look.styles[s])"
                 let file = look.styles.isEmpty ? look.id : "\(look.id)_\(s)"
                 writePNG(img, "\(scratch)/out/\(file).png")
-                tiles.append((img, label))
+                // live coats: show the moment that differs most from the wallpaper (Glitch only fires in bursts)
+                var sheetImg = img
+                if look.animated && !isGen {
+                    var bestDiff = meanAbsDiff(input, img)
+                    for t: Float in [2.1, 3.7, 5.3, 6.1, 7.9, 9.4, 11.7, 13.3] {
+                        _ = render(style: s, time: t, passes: 1)
+                        let cand = image(from: out).0
+                        let d = meanAbsDiff(input, cand)
+                        if d > bestDiff { bestDiff = d; sheetImg = cand }
+                    }
+                }
+                tiles.append(SheetTile(image: sheetImg, key: file, name: look.name,
+                                       style: look.styles.isEmpty ? nil : look.styles[s],
+                                       category: look.category == "Original" ? "Film & Photo" : look.category,
+                                       live: look.animated, dim: look.id == "none"))
                 if std < 0.02 { flags.append("LOW-VARIANCE(\(file) std=\(String(format: "%.3f", std)))") }
                 if mean < 0.02 || mean > 0.98 { flags.append("BLANK?(\(file) mean=\(String(format: "%.3f", mean)))") }
                 if s == 0 && (isGen || look.animated) {
@@ -318,7 +331,6 @@ struct RenderTest {
                     let d = meanAbsDiff(img, img2)
                     if isGen {
                         writePNG(img2, "\(scratch)/out/\(file)_t31.png")
-                        tiles.append((img2, "\(label) t=31s"))
                     }
                     if d < 0.0005 { flags.append("NOT-ANIMATING(diff=\(String(format: "%.4f", d)))") }
                     else { flags.append(String(format: "anim diff %.3f", d)) }
@@ -339,23 +351,9 @@ struct RenderTest {
         else { print("\nPROBLEMS:"); problems.forEach { print("  " + $0) } }
 
         // 5. contact sheet
-        let tw = 360, th = 225, lh = 24, cols = 6
-        let rowsN = (tiles.count + cols - 1) / cols
-        let sw = tw * cols, sh = (th + lh) * rowsN
-        let sheet = makeContext(sw, sh)
-        sheet.setFillColor(CGColor(gray: 0.1, alpha: 1))
-        sheet.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
-        sheet.interpolationQuality = .high
-        for (i, (img, label)) in tiles.enumerated() {
-            let cx = (i % cols) * tw
-            let top = (i / cols) * (th + lh)
-            let y = sh - top - th - lh
-            sheet.draw(img, in: CGRect(x: cx, y: y + lh, width: tw, height: th))
-            drawText(sheet, label, x: CGFloat(cx + 6), y: CGFloat(y + 7), size: 13, color: CGColor(gray: 0.92, alpha: 1))
-        }
-        let sheetPath = root + "/docs/looks.png"
-        writePNG(sheet.makeImage()!, sheetPath)
-        print("contact sheet: \(sheetPath)")
+        writeJPEG(highlightSheet(tiles), root + "/docs/coats.jpg")
+        writeJPEG(contactSheet(tiles), root + "/docs/coats-all.jpg")
+        print("contact sheets: \(root)/docs/coats.jpg (highlights), \(root)/docs/coats-all.jpg (every coat)")
         print("full-size renders: \(scratch)/out/")
     }
 }
@@ -497,4 +495,201 @@ func runLive(device: MTLDevice, queue: MTLCommandQueue, root: String, scratch: S
         print("montage: \(root)/docs/live.png")
     }
     print("renders: \(out)/")
+}
+
+// MARK: - Contact sheet (docs/coats.jpg)
+
+struct SheetTile {
+    let image: CGImage   // full W×H render
+    let key: String      // id, or id_<style index>
+    let name: String
+    let style: String?
+    let category: String
+    let live: Bool
+    let dim: Bool        // the untouched reference frame
+}
+
+// Where the loupe looks, as a fraction of the screen (top-left origin): the edge of the wave,
+// where colour, texture and the ripples meet.
+let loupeFocus = CGPoint(x: 0.66, y: 0.42)
+
+func ctLine(_ s: String, size: CGFloat, bold: Bool, color: CGColor, kern: CGFloat = 0) -> CTLine {
+    let font = CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil)!
+    let attrs: [NSAttributedString.Key: Any] = [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        NSAttributedString.Key(kCTKernAttributeName as String): kern,
+    ]
+    return CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attrs))
+}
+
+func lineWidth(_ l: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(l, nil, nil, nil)) }
+
+// Sheet geometry shared by both sheets
+let sheetCols = 3, sheetMargin = 64, sheetGutter = 28
+let sheetTW = 560, sheetTH = 350                     // 16:10, like the screen
+let sheetLabelH = 58
+let sheetBG = CGColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 1)
+let sheetPrimary = CGColor(gray: 0.94, alpha: 1), sheetSecondary = CGColor(gray: 0.58, alpha: 1)
+
+/// Draws one tile (frame, loupe, label) with its top-left at (x, top) in a top-down layout of height sh.
+func drawTile(_ ctx: CGContext, _ t: SheetTile, x: Int, top: Int, sheetHeight sh: Int) {
+    let tw = sheetTW, th = sheetTH
+    func flip(_ top: Int, _ h: Int) -> CGFloat { CGFloat(sh - top - h) }
+    let liveRed = CGColor(red: 1, green: 0.27, blue: 0.23, alpha: 1)
+    let rect = CGRect(x: CGFloat(x), y: flip(top, th), width: CGFloat(tw), height: CGFloat(th))
+
+    ctx.saveGState()
+    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 12, cornerHeight: 12, transform: nil))
+    ctx.clip()
+    ctx.draw(t.image, in: rect)
+    ctx.restoreGState()
+    ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil))
+    ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.08)); ctx.setLineWidth(1); ctx.strokePath()
+
+    // loupe: a 1:1 patch of screen pixels, sat over the spot it magnifies
+    let lz = 184
+    let fx = Int(loupeFocus.x * CGFloat(W)), fy = Int(loupeFocus.y * CGFloat(H))
+    let lx = min(tw - lz - 14, max(14, Int(loupeFocus.x * CGFloat(tw)) - lz / 2))
+    let ly = min(th - lz - 14, max(14, Int(loupeFocus.y * CGFloat(th)) - lz / 2))
+    if let crop = t.image.cropping(to: CGRect(x: fx - lz / 2, y: fy - lz / 2, width: lz, height: lz)) {
+        let lr = CGRect(x: CGFloat(x + lx), y: flip(top + ly, lz), width: CGFloat(lz), height: CGFloat(lz))
+        let path = CGPath(roundedRect: lr, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 22, color: CGColor(gray: 0, alpha: 0.55))
+        ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        ctx.interpolationQuality = .none
+        ctx.draw(crop, in: lr)
+        ctx.interpolationQuality = .high
+        ctx.restoreGState()
+        ctx.addPath(CGPath(roundedRect: lr.insetBy(dx: 1, dy: 1), cornerWidth: 9, cornerHeight: 9, transform: nil))
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9)); ctx.setLineWidth(2); ctx.strokePath()
+    }
+
+    let baseline = flip(top + th + 34, 0)
+    let name = ctLine(t.name, size: 20, bold: true, color: t.dim ? sheetSecondary : sheetPrimary)
+    ctx.textPosition = CGPoint(x: CGFloat(x + 2), y: baseline)
+    CTLineDraw(name, ctx)
+    if let s = t.style {
+        ctx.textPosition = CGPoint(x: CGFloat(x + 2) + lineWidth(name) + 9, y: baseline)
+        CTLineDraw(ctLine(s, size: 20, bold: false, color: sheetSecondary), ctx)
+    }
+    if t.live {
+        let live = ctLine("LIVE", size: 13, bold: true, color: liveRed, kern: 1.4)
+        let lw = lineWidth(live)
+        let right = CGFloat(x + tw - 2)
+        ctx.textPosition = CGPoint(x: right - lw, y: baseline + 1)
+        CTLineDraw(live, ctx)
+        ctx.setFillColor(liveRed)
+        ctx.fillEllipse(in: CGRect(x: right - lw - 15, y: baseline + 3, width: 8, height: 8))
+    }
+}
+
+// The README image: a few coats that look nothing alike, then a "+N more" tile.
+let highlightKeys = ["halftone_0", "riso", "ascii_0",
+                     "thermal", "rain_glass", "blueprint",
+                     "mac1bit_0", "glitch"]
+let mosaicKeys = ["crt", "gameboy", "cga", "duotone_0",
+                  "amber", "night_vision", "newspaper", "vhs",
+                  "cyanotype", "led_wall", "pencil", "sixteen_bit"]
+
+func highlightSheet(_ tiles: [SheetTile]) -> CGImage {
+    let picks = highlightKeys.compactMap { k in tiles.first { $0.key == k } }
+    let cols = sheetCols, tw = sheetTW, th = sheetTH, lh = sheetLabelH, m = sheetMargin, gap = sheetGutter
+    let cells = picks.count + 1
+    let rowsN = (cells + cols - 1) / cols
+    let sw = m * 2 + tw * cols + gap * (cols - 1)
+    let sh = m * 2 + rowsN * (th + lh) - (lh - 40)
+    let ctx = makeContext(sw, sh)
+    ctx.setFillColor(sheetBG); ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+    ctx.interpolationQuality = .high
+    func flip(_ top: Int, _ h: Int) -> CGFloat { CGFloat(sh - top - h) }
+
+    for (i, t) in picks.enumerated() {
+        drawTile(ctx, t, x: m + (i % cols) * (tw + gap), top: m + (i / cols) * (th + lh), sheetHeight: sh)
+    }
+
+    // "+N more": a dimmed mosaic of the coats not shown above
+    let i = picks.count
+    let x = m + (i % cols) * (tw + gap), top = m + (i / cols) * (th + lh)
+    let rect = CGRect(x: CGFloat(x), y: flip(top, th), width: CGFloat(tw), height: CGFloat(th))
+    let shownNames = Set(picks.map(\.name))
+    let restCount = Set(tiles.filter { !$0.dim && !shownNames.contains($0.name) }.map(\.name)).count
+    let mosaic = mosaicKeys.compactMap { k in tiles.first { $0.key == k } }
+    ctx.saveGState()
+    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 12, cornerHeight: 12, transform: nil))
+    ctx.clip()
+    let mc = 4, mr = (mosaic.count + mc - 1) / mc
+    let cw = CGFloat(tw) / CGFloat(mc), ch = CGFloat(th) / CGFloat(mr)
+    for (j, t) in mosaic.enumerated() {
+        // a crop around the wave's edge, at the cell's aspect
+        let cell = CGRect(x: rect.minX + CGFloat(j % mc) * cw, y: rect.maxY - CGFloat(j / mc + 1) * ch, width: cw, height: ch)
+        let srcW = W / 2, srcH = Int(CGFloat(srcW) * ch / cw)
+        let cx = Int(loupeFocus.x * CGFloat(W)) - srcW / 2, cy = Int(loupeFocus.y * CGFloat(H)) - srcH / 2
+        if let c = t.image.cropping(to: CGRect(x: cx, y: cy, width: srcW, height: srcH)) { ctx.draw(c, in: cell) }
+    }
+    ctx.setFillColor(CGColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 0.35))
+    ctx.fill(rect)
+    let fade = CGGradient(colorsSpace: srgb, colors: [CGColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 0.85),
+                                                      CGColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 0)] as CFArray,
+                          locations: [0, 1])!
+    ctx.drawRadialGradient(fade, startCenter: CGPoint(x: rect.midX, y: rect.midY), startRadius: 0,
+                           endCenter: CGPoint(x: rect.midX, y: rect.midY), endRadius: CGFloat(tw) * 0.55, options: [])
+    ctx.restoreGState()
+    ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil))
+    ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.08)); ctx.setLineWidth(1); ctx.strokePath()
+
+    let big = ctLine("+\(restCount) more", size: 54, bold: true, color: sheetPrimary)
+    var asc: CGFloat = 0
+    let bw = CGFloat(CTLineGetTypographicBounds(big, &asc, nil, nil))
+    ctx.textPosition = CGPoint(x: rect.midX - bw / 2, y: rect.midY - asc / 2 + 4)
+    CTLineDraw(big, ctx)
+    let sub = ctLine("CRT, Game Boy, VHS, Duotone, Snowfall…", size: 19, bold: false, color: CGColor(gray: 0.78, alpha: 1))
+    ctx.textPosition = CGPoint(x: rect.midX - lineWidth(sub) / 2, y: rect.midY - asc / 2 - 34)
+    CTLineDraw(sub, ctx)
+    return ctx.makeImage()!
+}
+
+func contactSheet(_ tiles: [SheetTile]) -> CGImage {
+    let order = ["Film & Photo", "Print & Art", "Retro", "Fun"]
+    let groups = order.map { c in (c, tiles.filter { $0.category == c }) }.filter { !$0.1.isEmpty }
+
+    let cols = sheetCols, margin = sheetMargin, gutter = sheetGutter
+    let tw = sheetTW, th = sheetTH, labelH = sheetLabelH
+    let headerH = 70, groupGap = 36
+    let sw = margin * 2 + tw * cols + gutter * (cols - 1)
+    var sh = margin * 2 - groupGap
+    for (_, g) in groups { sh += headerH + ((g.count + cols - 1) / cols) * (th + labelH) + groupGap }
+
+    let ctx = makeContext(sw, sh)
+    ctx.setFillColor(sheetBG)
+    ctx.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+    ctx.interpolationQuality = .high
+    func flip(_ top: Int, _ h: Int) -> CGFloat { CGFloat(sh - top - h) }
+
+    var top = margin
+    for (category, g) in groups {
+        let header = ctLine(category.uppercased(), size: 17, bold: true, color: sheetSecondary, kern: 2.2)
+        ctx.textPosition = CGPoint(x: CGFloat(margin), y: flip(top + 30, 0))
+        CTLineDraw(header, ctx)
+        let hw = Int(lineWidth(header)) + 18
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.1))
+        ctx.fill(CGRect(x: CGFloat(margin + hw), y: flip(top + 24, 1), width: CGFloat(sw - margin * 2 - hw), height: 1))
+        top += headerH
+        for (i, t) in g.enumerated() {
+            drawTile(ctx, t, x: margin + (i % cols) * (tw + gutter), top: top + (i / cols) * (th + labelH), sheetHeight: sh)
+        }
+        top += ((g.count + cols - 1) / cols) * (th + labelH) + groupGap
+    }
+    return ctx.makeImage()!
+}
+
+func writeJPEG(_ img: CGImage, _ path: String) {
+    let url = URL(fileURLWithPath: path) as CFURL
+    guard let dst = CGImageDestinationCreateWithURL(url, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+    CGImageDestinationAddImage(dst, img, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    CGImageDestinationFinalize(dst)
 }

@@ -7,7 +7,9 @@ CRT, halftone, risograph, rain on glass, Game Boy and 33 more, on stills or vide
 
 <p align="center"><a href="../../releases/latest"><b>Download for macOS</b></a> · macOS 14 Sonoma or later · Apple Silicon and Intel</p>
 
-![Every coat over the same wallpaper](docs/coats.jpg)
+![Eight coats over the same wallpaper](docs/coats.jpg)
+
+<p align="center"><a href="docs/coats-all.jpg">See all 38 coats</a></p>
 
 Pick an image or video, pick a coat, and Veneer renders it on the GPU. The app is about 2 MB, asks for no permissions and makes no network connections. There's no updater, account or licence check.
 
@@ -112,7 +114,7 @@ The Metal shaders in `Resources/Shaders.metal` are compiled when the app launche
 | `Sources/Spaces.swift` | Which Space each display is showing |
 | `Sources/Looks.swift` | The list of coats (`allLooks`; each coat is a `Look` in code) |
 | `Resources/Shaders.metal` | Every coat's fragment shader, named `fx_<id>` |
-| `tools/render_test.swift` | Renders every coat offline, times each on the GPU, flags blank output and writes a contact sheet to `docs/looks.png` |
+| `tools/render_test.swift` | Renders every coat offline, times each on the GPU, flags blank output and writes the README highlights to `docs/coats.jpg` and every coat to `docs/coats-all.jpg` |
 | `tools/icon/` | Draws the app icon |
 | `measure.sh` | Samples CPU, idle wakeups, energy impact and memory of a running process |
 

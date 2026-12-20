@@ -57,9 +57,7 @@ The contact sheet in the README is rendered offline, not captured:
 swiftc -O tools/render_test.swift Sources/Looks.swift -o /tmp/render_test && /tmp/render_test .
 ```
 
-```bash
-sips -Z 1600 -s format jpeg -s formatOptions 82 docs/looks.png --out docs/coats.jpg && rm docs/looks.png
-```
+It writes two images: `docs/coats.jpg`, the eight coats in the README (pick them in `highlightKeys`), and `docs/coats-all.jpg`, every coat grouped by category. Each tile has a loupe showing real screen pixels, so don't resize them.
 
 ## Regenerating the icon
 
