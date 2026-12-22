@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Clear Wallpaper Cache… in the menu opens the folder where macOS keeps copies of every wallpaper you apply
+
 ## 0.1 (first public release)
 
 - 38 coats across Film & Photo, Print & Art, Retro and Fun, several with styles

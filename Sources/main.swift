@@ -601,6 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rc = ClosureItem("Reset \(look.name) Colour") { [weak self] in self?.resetColor() }
         rc.isEnabled = !color(for: lookID, space: editingSpace).isOriginal
         menu.addItem(rc)
+        menu.addItem(ClosureItem("Clear Wallpaper Cache…") { [weak self] in self?.showWallpaperCache() })
         menu.addItem(ClosureItem("Reset Veneer…") { [weak self] in self?.resetVeneer() })
         menu.addItem(.separator())
     }
@@ -618,6 +619,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func resetColor() {
         set("color." + lookID, ColorSettings().encoded())
         preview(); syncPanel(); renderThumbnails([lookID])
+    }
+
+    /// macOS keeps an uncompressed copy of every wallpaper it's given and is slow to clear them out. The folder is in
+    /// another app's container, so Veneer can't read or empty it without Full Disk Access. Finder can.
+    private func showWallpaperCache() {
+        let a = NSAlert()
+        a.messageText = "Clear the macOS wallpaper cache"
+        a.informativeText = "macOS keeps a copy of every wallpaper you apply, including each coat you try. These can add up to several gigabytes.\n\nTo free the space, move the images in this folder to the Trash, then empty the Trash."
+        a.addButton(withTitle: "Show in Finder")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        a.window.level = .popUpMenu      // above the panel
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        closePanel()
+        let name = "com.apple.wallpaper.caches/extension-com.apple.wallpaper.extension.image"
+        let container = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Containers/com.apple.wallpaper.agent/Data/Library/Caches/" + name, isDirectory: true)
+        // Older macOS versions keep it in the per-user cache folder in /var/folders instead.
+        let older = FileManager.default.temporaryDirectory.deletingLastPathComponent()
+            .appendingPathComponent("C/" + name, isDirectory: true)
+        openFolder(container) { [weak self] ok in
+            if ok { return }
+            self?.openFolder(older) { ok in
+                if ok { return }
+                let e = NSAlert()
+                e.messageText = "Couldn't open the wallpaper cache"
+                e.informativeText = "In Finder, choose Go > Go to Folder and enter:\n\n\(container.path)"
+                NSApp.activate(ignoringOtherApps: true)
+                e.runModal()
+            }
+        }
+    }
+
+    private func openFolder(_ url: URL, done: @escaping (Bool) -> Void) {
+        NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { NSLog("Veneer: couldn't open \(url.path): \(error)") }
+            DispatchQueue.main.async { done(error == nil) }
+        }
     }
 
     /// Every look's colour, intensity and style, on every Space, back to defaults, showing the original wallpaper.

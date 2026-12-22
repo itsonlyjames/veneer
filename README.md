@@ -50,6 +50,7 @@ Right-click (or Control-click) the icon, or click **⋯** in the panel, for the 
 - **Live Frame Rate**: 10, 15, 24, 30 or 60 fps for live coats and video (30 by default);
 - **Battery Saver**, on by default: live wallpapers drop to 15 fps on battery and pause in Low Power Mode;
 - **Launch at Login**;
+- **Clear Wallpaper Cache…**, which opens the folder where macOS keeps its wallpaper copies (see [Disk space](#disk-space));
 - **Reset *coat* Colour** and **Reset Veneer…**, which clears every coat's colour and style, resets intensity and per-Space settings, and goes back to Original (no coat). Your chosen source is kept.
 
 **Quit Veneer** leaves the current coat in place as a still wallpaper. **Turn Off** (or `⌃⌥⌘O`) puts back your original wallpaper with its original scaling. macOS only lets an app change the wallpaper on the Spaces currently on screen, so other Spaces get theirs back the next time you visit them.
@@ -68,6 +69,12 @@ Veneer only keeps a window running when something on screen moves:
 These figures come from one run of `measure.sh` on an Apple Silicon Mac. Yours will vary with screen resolution, coat and source.
 
 Live wallpapers pause when the desktop is fully covered, while the displays sleep, and while the session is inactive (screen locked or another user logged in). Each one also has a matching still set as the real wallpaper, so Mission Control, the login screen and quitting Veneer all show the coat.
+
+## Disk space
+
+Veneer deletes its own old stills. macOS also keeps an uncompressed copy of every wallpaper it's given, about 25 MB each on a 3600 × 2338 display, and can hold on to them long after they're used. Trying lots of coats can add up to several gigabytes.
+
+To free the space, choose **Clear Wallpaper Cache…** from the menu, click **Show in Finder**, and move the images in that folder to the Trash. Leave `cacheVersion.db` where it is. Veneer can't empty the folder itself because macOS protects it from other apps.
 
 ## Uninstall
 
